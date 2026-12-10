@@ -582,6 +582,31 @@
 
     .btn-cancelar:hover { background: #cbd5e0; }
 
+    /* ── Importação ── */
+    .import-ajuda { color: #4a5568; font-size: 0.9rem; margin-bottom: 14px; }
+    .btn-import {
+      display: inline-block; padding: 10px 18px; border-radius: 8px; cursor: pointer;
+      background: #2b6cb0; color: white; font-weight: 600; font-size: 0.95rem;
+    }
+    .btn-import:hover { background: #2c5282; }
+    .import-resumo { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 12px; }
+    .import-resumo span { padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; }
+    .r-novo  { background: #c6f6d5; color: #22543d; }
+    .r-dup   { background: #e2e8f0; color: #4a5568; }
+    .r-alert { background: #feebc8; color: #7b341e; }
+    .import-wrap { max-height: 420px; overflow-y: auto; }
+    .import-tabela input[type="datetime-local"] {
+      padding: 4px 6px; border: 1px solid #cbd5e0; border-radius: 6px; font-size: 0.85rem;
+    }
+    .import-tabela tr.st-dup   td { color: #a0aec0; }
+    .import-tabela tr.st-alert td { background: #fffaf0; }
+    .import-tabela td.sit { font-size: 0.8rem; font-weight: 600; white-space: normal; min-width: 190px; }
+    .sit-novo  { color: #276749; }
+    .sit-dup   { color: #718096; }
+    .sit-alert { color: #c05621; }
+    .import-acoes { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+    .import-acoes button { flex: 0 0 auto; width: auto; padding-left: 22px; padding-right: 22px; }
+
     @media print {
       .no-print { display: none !important; }
       body { background: white; padding: 0; }
@@ -651,6 +676,35 @@
       </div>
       <p class="error-msg" id="errorMsg">⚠️ Preencha os dois campos. O término deve ser após o início.</p>
       <button class="btn-add" id="btnAdicionar" onclick="adicionarPlantao()">✅ Registrar Plantão</button>
+    </div>
+
+    <div class="card no-print">
+      <h2>📤 Importar Planilha do Hospital</h2>
+      <p class="import-ajuda">Selecione um ou mais relatórios de plantão (.xls/.xlsx). Você confere tudo antes de salvar.</p>
+      <label class="btn-import" for="arquivoImport">📂 Escolher planilha(s)</label>
+      <input type="file" id="arquivoImport" accept=".xls,.xlsx,.csv" multiple hidden onchange="lerPlanilhas(this.files)" />
+      <div id="importPreview" style="display:none;">
+        <div class="import-resumo" id="importResumo"></div>
+        <div class="mes-table-wrap import-wrap">
+          <table class="import-tabela">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="importTodos" onchange="marcarTodosImport(this.checked)" title="Marcar todos" /></th>
+                <th>Dia</th>
+                <th>Início</th>
+                <th>Término</th>
+                <th>Duração</th>
+                <th>Situação</th>
+              </tr>
+            </thead>
+            <tbody id="importCorpo"></tbody>
+          </table>
+        </div>
+        <div class="import-acoes">
+          <button class="btn-cancelar" onclick="cancelarImport()">Cancelar</button>
+          <button class="btn-salvar" id="btnConfirmarImport" onclick="confirmarImport()">💾 Importar</button>
+        </div>
+      </div>
     </div>
 
     <div class="card" id="cardResumo" style="display:none;">
@@ -940,7 +994,7 @@
           <div class="mes-header">
             <div class="mes-titulo">📅 ${labelMes(chave)}</div>
             <div class="mes-badges">
-              <div class="mes-badge">🩺 ${lista.length} plantão${lista.length > 1 ? 'ões' : ''}</div>
+              <div class="mes-badge">🩺 ${lista.length} ${lista.length > 1 ? 'plantões' : 'plantão'}</div>
               <div class="mes-badge">⏱ ${fmt(hMes, mMes)}</div>
               ${pagosMes > 0 ? `<div class="mes-badge badge-pago">✅ ${pagosMes} pago${pagosMes > 1 ? 's' : ''}</div>` : ''}
               ${pendMes  > 0 ? `<div class="mes-badge badge-pendente">⏳ ${pendMes} pendente${pendMes > 1 ? 's' : ''}</div>` : ''}
@@ -1082,6 +1136,177 @@
         toast('❌ Erro ao atualizar. Verifique a conexão.', '#c53030');
       } finally {
         btn.disabled = false; btn.textContent = '💾 Salvar';
+      }
+    };
+
+    // ── Importar planilha ────────────────────────────────────
+    // [import-logica-inicio] funções puras (sem DOM nem Firebase)
+    const pad2 = (n) => String(n).padStart(2, '0');
+
+    // "dd/mm/aaaa hh:mm" (ou Date) → "aaaa-mm-ddThh:mm"
+    function paraISO(v) {
+      if (v instanceof Date && !isNaN(v)) {
+        return `${v.getFullYear()}-${pad2(v.getMonth()+1)}-${pad2(v.getDate())}T${pad2(v.getHours())}:${pad2(v.getMinutes())}`;
+      }
+      const m = String(v ?? '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[ T]+(\d{1,2}):(\d{2})/);
+      if (!m) return null;
+      return `${m[3]}-${pad2(m[2])}-${pad2(m[1])}T${pad2(m[4])}:${m[5]}`;
+    }
+
+    function dataBR(iso) {
+      const [d, h] = iso.split('T'); const [a, m, dia] = d.split('-');
+      return `${dia}/${m}/${a} ${h}`;
+    }
+
+    function minutosEntre(ini, fim) { return Math.round((new Date(fim) - new Date(ini)) / 60000); }
+
+    // Recebe as linhas da planilha (array de arrays) e devolve [{inicio, fim}]
+    function extrairPlantoes(linhas) {
+      let hdr = -1, cIni = -1, cFim = -1;
+      for (let r = 0; r < linhas.length && hdr < 0; r++) {
+        const cab = linhas[r].map(c => String(c ?? '').trim().toUpperCase());
+        const a = cab.findIndex(c => c === 'INICIO' || c === 'INÍCIO');
+        const b = cab.findIndex(c => c === 'FIM' || c === 'TÉRMINO' || c === 'TERMINO');
+        if (a >= 0 && b >= 0) { hdr = r; cIni = a; cFim = b; }
+      }
+      if (hdr < 0) throw new Error('Não encontrei as colunas INICIO e FIM na planilha.');
+      const out = [];
+      for (let r = hdr + 1; r < linhas.length; r++) {
+        const inicio = paraISO(linhas[r][cIni]), fim = paraISO(linhas[r][cFim]);
+        if (inicio && fim) out.push({ inicio, fim });
+      }
+      return out;
+    }
+
+    // Decide a situação de um plantão em relação aos já cadastrados
+    function avaliarPlantao(p, existentes) {
+      const dur = minutosEntre(p.inicio, p.fim);
+      if (existentes.some(e => e.inicio === p.inicio && e.fim === p.fim))
+        return { status: 'dup', motivo: 'Já cadastrado' };
+      if (dur < 0)   return { status: 'alert', motivo: 'Término antes do início' };
+      if (dur < 30)  return { status: 'alert', motivo: 'Duração zero — provável erro de ponto' };
+      const ini = new Date(p.inicio), fim = new Date(p.fim);
+      const sob = existentes.find(e => ini < new Date(e.fim) && fim > new Date(e.inicio));
+      if (sob) return { status: 'alert', motivo: `Sobrepõe plantão de ${dataBR(sob.inicio)}` };
+      if (dur > 25 * 60) return { status: 'alert', motivo: 'Mais de 25h — confira a saída' };
+      return { status: 'novo', motivo: 'Novo' };
+    }
+
+    // Junta, remove repetidos e classifica
+    function classificarImport(novos, existentes) {
+      const vistos = new Set();
+      return novos
+        .slice().sort((a, b) => a.inicio.localeCompare(b.inicio))
+        .filter(p => { const k = p.inicio + '|' + p.fim; if (vistos.has(k)) return false; vistos.add(k); return true; })
+        .map(p => ({ ...p, ...avaliarPlantao(p, existentes) }));
+    }
+    // [import-logica-fim]
+
+    let importLinhas = [];
+    let XLSXlib = null;
+
+    window.lerPlanilhas = async function (files) {
+      if (!files || !files.length) return;
+      try {
+        if (!XLSXlib) XLSXlib = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs');
+        let todos = [];
+        for (const f of files) {
+          const wb = XLSXlib.read(await f.arrayBuffer(), { cellDates: true });
+          const ws = wb.Sheets[wb.SheetNames[0]];
+          const linhas = XLSXlib.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+          todos = todos.concat(extrairPlantoes(linhas));
+        }
+        if (!todos.length) { toast('⚠️ Nenhum plantão encontrado na planilha.', '#c05621'); return; }
+        importLinhas = classificarImport(todos, Object.values(dadosCache))
+          .map(p => ({ ...p, marcado: p.status === 'novo' }));
+        renderizarImport();
+      } catch (e) {
+        console.error(e);
+        toast('❌ ' + (e.message || 'Não foi possível ler a planilha.'), '#c53030');
+      } finally {
+        document.getElementById('arquivoImport').value = '';
+      }
+    };
+
+    function renderizarImport() {
+      const corpo = document.getElementById('importCorpo');
+      corpo.innerHTML = '';
+      const icones = { novo: '🆕', dup: '✔️', alert: '⚠️' };
+      importLinhas.forEach((p, i) => {
+        const dur = minutosEntre(p.inicio, p.fim);
+        const tr = document.createElement('tr');
+        tr.className = 'st-' + p.status;
+        tr.innerHTML = `
+          <td><input type="checkbox" ${p.marcado ? 'checked' : ''} ${p.status === 'dup' ? 'disabled' : ''}
+               onchange="window._marcarImport(${i}, this.checked)" /></td>
+          <td><span class="badge-dia">${DIAS[new Date(p.inicio).getDay()]}</span></td>
+          <td><input type="datetime-local" value="${p.inicio}" ${p.status === 'dup' ? 'disabled' : ''}
+               onchange="window._editarImport(${i}, 'inicio', this.value)" /></td>
+          <td><input type="datetime-local" value="${p.fim}" ${p.status === 'dup' ? 'disabled' : ''}
+               onchange="window._editarImport(${i}, 'fim', this.value)" /></td>
+          <td><span class="badge-horas">${dur > 0 ? fmt(Math.floor(dur / 60), dur % 60) : '—'}</span></td>
+          <td class="sit sit-${p.status}"></td>`;
+        tr.querySelector('.sit').textContent = `${icones[p.status]} ${p.motivo}`;
+        corpo.appendChild(tr);
+      });
+
+      const n = (s) => importLinhas.filter(p => p.status === s).length;
+      const sel = importLinhas.filter(p => p.marcado).length;
+      document.getElementById('importResumo').innerHTML = `
+        <span class="r-novo">🆕 ${n('novo')} novo(s)</span>
+        <span class="r-dup">✔️ ${n('dup')} já cadastrado(s)</span>
+        <span class="r-alert">⚠️ ${n('alert')} para conferir</span>`;
+      const marcaveis = importLinhas.filter(p => p.status !== 'dup');
+      document.getElementById('importTodos').checked = marcaveis.length > 0 && marcaveis.every(p => p.marcado);
+      const btn = document.getElementById('btnConfirmarImport');
+      btn.textContent = `💾 Importar ${sel} ${sel === 1 ? 'plantão' : 'plantões'}`;
+      btn.disabled = sel === 0;
+      document.getElementById('importPreview').style.display = 'block';
+    }
+
+    window._marcarImport = function (i, v) { importLinhas[i].marcado = v; renderizarImport(); };
+
+    window._editarImport = function (i, campo, valor) {
+      const p = importLinhas[i];
+      if (!valor) return;
+      p[campo] = valor;
+      Object.assign(p, avaliarPlantao(p, Object.values(dadosCache)));
+      p.marcado = p.status !== 'dup' && minutosEntre(p.inicio, p.fim) > 0;
+      renderizarImport();
+    };
+
+    window.marcarTodosImport = function (v) {
+      importLinhas.forEach(p => { if (p.status !== 'dup') p.marcado = v; });
+      renderizarImport();
+    };
+
+    window.cancelarImport = function () {
+      importLinhas = [];
+      document.getElementById('importPreview').style.display = 'none';
+    };
+
+    window.confirmarImport = async function () {
+      const existentes = Object.values(dadosCache);
+      const lista = importLinhas.filter(p =>
+        p.marcado && minutosEntre(p.inicio, p.fim) > 0 &&
+        !existentes.some(e => e.inicio === p.inicio && e.fim === p.fim));
+      if (!lista.length) return;
+
+      const btn = document.getElementById('btnConfirmarImport');
+      btn.disabled = true; btn.textContent = 'Salvando...';
+
+      // Gravação única e atômica: ou entram todos, ou nenhum
+      const atualizacoes = {};
+      lista.forEach(p => { atualizacoes[push(plantoesRef).key] = { inicio: p.inicio, fim: p.fim, pago: false }; });
+
+      try {
+        await update(plantoesRef, atualizacoes);
+        toast(`✅ ${lista.length} ${lista.length === 1 ? 'plantão' : 'plantões'} importado${lista.length === 1 ? '' : 's'}!`, '#276749');
+        window.cancelarImport();
+      } catch (e) {
+        console.error(e);
+        toast('❌ Erro ao salvar. Nada foi importado.', '#c53030');
+        renderizarImport();
       }
     };
 
