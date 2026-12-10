@@ -604,6 +604,8 @@
     .sit-novo  { color: #276749; }
     .sit-dup   { color: #718096; }
     .sit-alert { color: #c05621; }
+    .valor-pago { font-weight: 600; color: #276749; white-space: nowrap; }
+    .header-naopagos { background: #c05621 !important; }
     .import-acoes { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
     .import-acoes button { flex: 0 0 auto; width: auto; padding-left: 22px; padding-right: 22px; }
 
@@ -707,6 +709,35 @@
       </div>
     </div>
 
+    <div class="card no-print">
+      <h2>💰 Importar Demonstrativo de Pagamento (PDF)</h2>
+      <p class="import-ajuda">Selecione um ou mais demonstrativos da Unimed. Só a seção "Plantão Fechamento Diário" é lida; o arquivo não sai do seu navegador.</p>
+      <label class="btn-import" for="arquivoPdf">📂 Escolher PDF(s)</label>
+      <input type="file" id="arquivoPdf" accept=".pdf" multiple hidden onchange="lerDemonstrativos(this.files)" />
+      <div id="pagPreview" style="display:none;">
+        <div class="import-resumo" id="pagResumo"></div>
+        <div class="mes-table-wrap import-wrap">
+          <table class="import-tabela">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="pagTodos" onchange="marcarTodosPag(this.checked)" title="Marcar todos" /></th>
+                <th>Plantão no demonstrativo</th>
+                <th>Plantão no site</th>
+                <th>Valor</th>
+                <th>Pago em</th>
+                <th>Situação</th>
+              </tr>
+            </thead>
+            <tbody id="pagCorpo"></tbody>
+          </table>
+        </div>
+        <div class="import-acoes">
+          <button class="btn-cancelar" onclick="cancelarPag()">Cancelar</button>
+          <button class="btn-salvar" id="btnConfirmarPag" onclick="confirmarPag()">💾 Aplicar</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card" id="cardResumo" style="display:none;">
       <h2>📊 Resumo Geral</h2>
       <div style="display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between;">
@@ -715,6 +746,7 @@
           <div class="summary-item">Total de horas: <span id="totalHoras">0h 00min</span></div>
           <div class="summary-item">✅ Pagos: <span id="totalPagos">0</span></div>
           <div class="summary-item pendente">⏳ Pendentes: <span id="totalPendentes">0</span></div>
+          <div class="summary-item">💰 Recebido: <span id="totalRecebido">R$ 0,00</span></div>
         </div>
         <div class="export-bar no-print">
           <button class="btn-export btn-csv"   onclick="exportarCSV()">📥 Exportar CSV</button>
@@ -819,6 +851,8 @@
       const [ano, mes] = chave.split('-');
       return `${MESES[parseInt(mes)-1]} de ${ano}`;
     }
+
+    function brl(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
     function fmt(h, m) { return `${h}h ${String(m).padStart(2,'0')}min`; }
 
@@ -944,11 +978,11 @@
         grupos[chave].push(p);
       });
 
-      let totalMinGlobal = 0, totalPagos = 0, totalPendentes = 0;
+      let totalMinGlobal = 0, totalPagos = 0, totalPendentes = 0, totalValor = 0;
 
       Object.keys(grupos).sort().forEach(chave => {
         const lista = grupos[chave];
-        let totalMinMes = 0, pagosMes = 0, pendMes = 0;
+        let totalMinMes = 0, pagosMes = 0, pendMes = 0, valorMes = 0;
         let linhas = '';
 
         lista.forEach((p, i) => {
@@ -957,6 +991,7 @@
           const pago   = !!p.pago;
           pago ? pagosMes++ : pendMes++;
 
+          if (pago && p.valor) valorMes += p.valor;
           linhas += `
             <tr class="${pago ? 'linha-paga' : ''}">
               <td>${i + 1}</td>
@@ -972,6 +1007,7 @@
                   </span>
                 </label>
               </td>
+              <td><span class="valor-pago">${pago && p.valor ? brl(p.valor) : '—'}</span></td>
               <td class="no-print">
                 <div class="acoes-td">
                   <button class="btn-edit" onclick="window._abrirEdicao('${p._key}')">✏️ Editar</button>
@@ -984,6 +1020,7 @@
         totalMinGlobal += totalMinMes;
         totalPagos     += pagosMes;
         totalPendentes += pendMes;
+        totalValor     += valorMes;
 
         const hMes = Math.floor(totalMinMes / 60);
         const mMes = totalMinMes % 60;
@@ -997,6 +1034,7 @@
               <div class="mes-badge">🩺 ${lista.length} ${lista.length > 1 ? 'plantões' : 'plantão'}</div>
               <div class="mes-badge">⏱ ${fmt(hMes, mMes)}</div>
               ${pagosMes > 0 ? `<div class="mes-badge badge-pago">✅ ${pagosMes} pago${pagosMes > 1 ? 's' : ''}</div>` : ''}
+              ${valorMes > 0 ? `<div class="mes-badge badge-pago">💰 ${brl(valorMes)}</div>` : ''}
               ${pendMes  > 0 ? `<div class="mes-badge badge-pendente">⏳ ${pendMes} pendente${pendMes > 1 ? 's' : ''}</div>` : ''}
             </div>
           </div>
@@ -1011,6 +1049,7 @@
                   <th>Término</th>
                   <th>Duração</th>
                   <th>Pagamento</th>
+                  <th>Valor</th>
                   <th class="no-print">Ações</th>
                 </tr>
               </thead>
@@ -1027,6 +1066,40 @@
       document.getElementById('totalHoras').textContent     = fmt(hG, mG);
       document.getElementById('totalPagos').textContent     = totalPagos;
       document.getElementById('totalPendentes').textContent = totalPendentes;
+      document.getElementById('totalRecebido').textContent  = brl(totalValor);
+
+      const naoPagos = plantoes.filter(p => !p.pago);
+      if (naoPagos.length) {
+        let minNP = 0;
+        const linhasNP = naoPagos.map((p, i) => {
+          const dur = calcularDuracao(p.inicio, p.fim); minNP += dur.totalMin;
+          return `<tr>
+            <td>${i + 1}</td>
+            <td>${labelMes(chaveMes(p.inicio))}</td>
+            <td><span class="badge-dia">${DIAS[new Date(p.inicio).getDay()]}</span></td>
+            <td>${formatarDataHora(p.inicio)}</td>
+            <td>${formatarDataHora(p.fim)}</td>
+            <td><span class="badge-horas">${fmt(dur.horas, dur.mins)}</span></td>
+          </tr>`;
+        }).join('');
+        const bloco = document.createElement('div');
+        bloco.className = 'mes-bloco';
+        bloco.innerHTML = `
+          <div class="mes-header header-naopagos">
+            <div class="mes-titulo">⏳ Plantões não pagos até o momento</div>
+            <div class="mes-badges">
+              <div class="mes-badge">🩺 ${naoPagos.length} ${naoPagos.length > 1 ? 'plantões' : 'plantão'}</div>
+              <div class="mes-badge">⏱ ${fmt(Math.floor(minNP / 60), minNP % 60)}</div>
+            </div>
+          </div>
+          <div class="mes-table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Mês</th><th>Dia</th><th>Início</th><th>Término</th><th>Duração</th></tr></thead>
+              <tbody>${linhasNP}</tbody>
+            </table>
+          </div>`;
+        container.appendChild(bloco);
+      }
     }
 
     // ── Adicionar ────────────────────────────────────────────
@@ -1310,12 +1383,177 @@
       }
     };
 
+    // ── Importar demonstrativo (PDF) ─────────────────────────
+    // [pag-logica-inicio]
+    const numBR = (s) => parseFloat(String(s).replace(/\./g, '').replace(',', '.')) || 0;
+    const isoBR = (s) => { // "dd/mm/aaaa hh:mm[:ss]" → "aaaa-mm-ddThh:mm"
+      const m = s.match(/(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})/);
+      return `${m[3]}-${m[2]}-${m[1]}T${m[4]}:${m[5]}`;
+    };
+
+    // Texto do PDF → [{inicio, fim, valor, valorNeste, pagoEm}]
+    function extrairPagamentos(texto) {
+      const t = texto.replace(/\s+/g, ' ');
+      const dp = t.match(/Data do pagamento\s*(\d{2})\/(\d{2})\/(\d{4})/);
+      const pagoEm = dp ? `${dp[3]}-${dp[2]}-${dp[1]}` : null;
+      const dt = '(\\d{2}\\/\\d{2}\\/\\d{4} \\d{2}:\\d{2}(?::\\d{2})?)';
+      const rs = 'R\\$\\s*([\\d.]+,\\d{2})';
+      const re = new RegExp(`${dt}\\s+${dt}\\s+${rs}\\s+${rs}\\s+${rs}\\s+${rs}`, 'g');
+      const out = [];
+      for (const m of t.matchAll(re)) {
+        out.push({
+          inicio: isoBR(m[1]), fim: isoBR(m[2]),
+          valorNeste: numBR(m[3]) + numBR(m[4]) + numBR(m[5]),
+          valor: numBR(m[6]),
+          pagoEm: (numBR(m[3]) + numBR(m[4]) + numBR(m[5])) > 0 ? pagoEm : null  // valor de demonstrativo anterior: data desconhecida
+        });
+      }
+      return out;
+    }
+
+    // Liga cada pagamento ao plantão cadastrado correspondente
+    function casarPagamentos(pagamentos, existentes) {
+      const usados = new Set();
+      const vistos = new Set();
+      return pagamentos
+        .slice().sort((a, b) => a.inicio.localeCompare(b.inicio))
+        .filter(p => { if (vistos.has(p.inicio)) return false; vistos.add(p.inicio); return true; })
+        .map(p => {
+          const ini = new Date(p.inicio), fim = new Date(p.fim);
+          let melhor = null, melhorSob = 0;
+          for (const e of existentes) {
+            if (usados.has(e._key)) continue;
+            if (e.inicio === p.inicio) { melhor = e; break; }
+            const sob = Math.min(fim, new Date(e.fim)) - Math.max(ini, new Date(e.inicio));
+            const difIni = Math.abs(new Date(e.inicio) - ini);
+            if (sob > melhorSob && difIni <= 3 * 3600000) { melhor = e; melhorSob = sob; }
+          }
+          if (!melhor) return { ...p, plantao: null, status: 'sem', motivo: 'Não há plantão cadastrado com esse horário' };
+          usados.add(melhor._key);
+          if (!p.valor) return { ...p, plantao: melhor, status: 'zero', motivo: 'Valor zerado no demonstrativo' };
+          if (melhor.pago && Math.abs((melhor.valor || 0) - p.valor) < 0.005)
+            return { ...p, plantao: melhor, status: 'ja', motivo: 'Já registrado como pago' };
+          const obs = p.valorNeste === 0 ? ' (valor de demonstrativo anterior)' : '';
+          return { ...p, plantao: melhor, status: 'pagar', motivo: (melhor.pago ? 'Registrar valor' : 'Marcar como pago') + obs };
+        });
+    }
+    // [pag-logica-fim]
+
+    let pagLinhas = [];
+    let pdfjsLib = null;
+    const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+
+    async function textoDoPdf(file) {
+      if (!pdfjsLib) {
+        pdfjsLib = await import(PDFJS + 'pdf.min.mjs');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+      }
+      const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      let t = '';
+      for (let i = 1; i <= doc.numPages; i++) {
+        const c = await (await doc.getPage(i)).getTextContent();
+        t += c.items.map(x => x.str).join(' ') + '\n';
+      }
+      return t;
+    }
+
+    window.lerDemonstrativos = async function (files) {
+      if (!files || !files.length) return;
+      try {
+        let todos = [];
+        for (const f of files) todos = todos.concat(extrairPagamentos(await textoDoPdf(f)));
+        if (!todos.length) { toast('⚠️ Nenhum "Plantão Fechamento Diário" encontrado no PDF.', '#c05621'); return; }
+        pagLinhas = casarPagamentos(todos, Object.values(dadosCache))
+          .map(p => ({ ...p, marcado: p.status === 'pagar' }));
+        renderizarPag();
+      } catch (e) {
+        console.error(e);
+        toast('❌ Não foi possível ler o PDF.', '#c53030');
+      } finally {
+        document.getElementById('arquivoPdf').value = '';
+      }
+    };
+
+    function renderizarPag() {
+      const corpo = document.getElementById('pagCorpo');
+      corpo.innerHTML = '';
+      const icones = { pagar: '💰', ja: '✔️', zero: '➖', sem: '⚠️' };
+      const classe = { pagar: 'novo', ja: 'dup', zero: 'dup', sem: 'alert' };
+      const dataCurta = (d) => d ? d.split('-').reverse().join('/') : '—';
+      pagLinhas.forEach((p, i) => {
+        const tr = document.createElement('tr');
+        tr.className = 'st-' + classe[p.status];
+        const podeMarcar = p.status === 'pagar' || p.status === 'sem';
+        tr.innerHTML = `
+          <td><input type="checkbox" ${p.marcado ? 'checked' : ''} ${podeMarcar ? '' : 'disabled'}
+               onchange="window._marcarPag(${i}, this.checked)" /></td>
+          <td>${formatarDataHora(p.inicio)} → ${formatarDataHora(p.fim).slice(11)}</td>
+          <td>${p.plantao ? `${formatarDataHora(p.plantao.inicio)} → ${formatarDataHora(p.plantao.fim).slice(11)}` : '—'}</td>
+          <td><span class="valor-pago">${p.valor ? brl(p.valor) : '—'}</span></td>
+          <td>${dataCurta(p.pagoEm)}</td>
+          <td class="sit sit-${classe[p.status]}"></td>`;
+        tr.querySelector('.sit').textContent = `${icones[p.status]} ${p.status === 'sem' && p.marcado ? 'Será criado como plantão pago' : p.motivo}`;
+        corpo.appendChild(tr);
+      });
+
+      const n = (s) => pagLinhas.filter(p => p.status === s).length;
+      const sel = pagLinhas.filter(p => p.marcado);
+      const soma = sel.reduce((a, p) => a + p.valor, 0);
+      document.getElementById('pagResumo').innerHTML = `
+        <span class="r-novo">💰 ${n('pagar')} a marcar como pago</span>
+        <span class="r-dup">✔️ ${n('ja') + n('zero')} sem alteração</span>
+        <span class="r-alert">⚠️ ${n('sem')} sem plantão cadastrado</span>`;
+      const marcaveis = pagLinhas.filter(p => p.status === 'pagar' || p.status === 'sem');
+      document.getElementById('pagTodos').checked = marcaveis.length > 0 && marcaveis.every(p => p.marcado);
+      const btn = document.getElementById('btnConfirmarPag');
+      btn.textContent = `💾 Aplicar ${sel.length} (${brl(soma)})`;
+      btn.disabled = sel.length === 0;
+      document.getElementById('pagPreview').style.display = 'block';
+    }
+
+    window._marcarPag = function (i, v) { pagLinhas[i].marcado = v; renderizarPag(); };
+    window.marcarTodosPag = function (v) {
+      pagLinhas.forEach(p => { if (p.status === 'pagar' || p.status === 'sem') p.marcado = v; });
+      renderizarPag();
+    };
+    window.cancelarPag = function () {
+      pagLinhas = [];
+      document.getElementById('pagPreview').style.display = 'none';
+    };
+
+    window.confirmarPag = async function () {
+      const lista = pagLinhas.filter(p => p.marcado);
+      if (!lista.length) return;
+      const btn = document.getElementById('btnConfirmarPag');
+      btn.disabled = true; btn.textContent = 'Salvando...';
+
+      const atualizacoes = {};
+      lista.forEach(p => {
+        const dados = { pago: true, valor: p.valor, pagoEm: p.pagoEm || (p.plantao && p.plantao.pagoEm) || null };
+        if (p.plantao) {
+          for (const [k, v] of Object.entries(dados)) atualizacoes[`${p.plantao._key}/${k}`] = v;
+        } else {
+          atualizacoes[push(plantoesRef).key] = { inicio: p.inicio, fim: p.fim, ...dados };
+        }
+      });
+
+      try {
+        await update(plantoesRef, atualizacoes);
+        toast(`✅ ${lista.length} ${lista.length === 1 ? 'plantão atualizado' : 'plantões atualizados'}!`, '#276749');
+        window.cancelarPag();
+      } catch (e) {
+        console.error(e);
+        toast('❌ Erro ao salvar. Nada foi alterado.', '#c53030');
+        renderizarPag();
+      }
+    };
+
     // ── Exportar CSV ─────────────────────────────────────────
     window.exportarCSV = function () {
       const plantoes = Object.values(dadosCache).sort((a,b) => new Date(a.inicio) - new Date(b.inicio));
       if (!plantoes.length) return alert('Nenhum plantão para exportar.');
 
-      const header = ['#','Mês','Dia Início','Início','Dia Término','Término','Duração (h)','Duração (hh:mm)','Pagamento'];
+      const header = ['#','Mês','Dia Início','Início','Dia Término','Término','Duração (h)','Duração (hh:mm)','Pagamento','Valor (R$)'];
       const linhas = plantoes.map((p, i) => {
         const dur = calcularDuracao(p.inicio, p.fim);
         return [
@@ -1327,7 +1565,8 @@
           `"${formatarDataHora(p.fim)}"`,
           (dur.totalMin / 60).toFixed(2).replace('.', ','),
           `"${fmt(dur.horas, dur.mins)}"`,
-          `"${p.pago ? 'Pago' : 'Pendente'}"`
+          `"${p.pago ? 'Pago' : 'Pendente'}"`,
+          p.pago && p.valor ? p.valor.toFixed(2).replace('.', ',') : ''
         ].join(';');
       });
 
@@ -1355,7 +1594,8 @@
           termino:       formatarDataHora(p.fim),
           duracao_hhmm:  fmt(dur.horas, dur.mins),
           duracao_horas: parseFloat((dur.totalMin / 60).toFixed(2)),
-          pagamento:     p.pago ? 'Pago' : 'Pendente'
+          pagamento:     p.pago ? 'Pago' : 'Pendente',
+          valor_pago:    p.pago && p.valor ? p.valor : null
         };
       });
 
