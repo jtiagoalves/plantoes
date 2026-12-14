@@ -607,6 +607,7 @@
     .sit-dup   { color: #718096; }
     .sit-alert { color: #c05621; }
     .valor-pago { font-weight: 600; color: #276749; white-space: nowrap; }
+    .valor-pago.valor-baixo { color: #c05621; cursor: help; }
     .header-naopagos { background: #c05621 !important; }
     .import-acoes { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
     .import-acoes button { flex: 0 0 auto; width: auto; padding-left: 22px; padding-right: 22px; }
@@ -763,6 +764,7 @@
           <div class="summary-item">Total de horas: <span id="totalHoras">0h 00min</span></div>
           <div class="summary-item">✅ Pagos: <span id="totalPagos">0</span></div>
           <div class="summary-item pendente">⏳ Pendentes: <span id="totalPendentes">0</span></div>
+          <div class="summary-item pendente" id="itemBaixos" style="display:none;">💸 Abaixo do esperado: <span id="totalBaixos">0</span></div>
           <div class="summary-item pendente" id="itemParciais" style="display:none;">⚠️ Parciais: <span id="totalParciais">0</span></div>
           <div class="summary-item">💰 Recebido: <span id="totalRecebido">R$ 0,00</span></div>
         </div>
@@ -1032,6 +1034,8 @@
       plantoes.forEach(p => { dadosCache[p._key] = p; });
       cardResumo.style.display = 'block';
       renderizarMeta(plantoes);
+      const analise = analisarValores(plantoes);
+      const temAlerta = (p) => analise[p._key] && analise[p._key].abaixo && !p.alertaValorOk;
 
       const grupos = {};
       plantoes.forEach(p => {
@@ -1071,7 +1075,9 @@
                   </span>
                 </label>
               </td>
-              <td><span class="valor-pago">${estado !== 'pendente' && p.valor ? brl(p.valor) : '—'}</span></td>
+              <td><span class="valor-pago ${temAlerta(p) ? 'valor-baixo' : ''}"
+                ${temAlerta(p) ? `title="Abaixo do esperado: ~${brl(analise[p._key].esperado)} (${Math.round(analise[p._key].pct * 100)}%)"` : ''}
+                >${estado !== 'pendente' && p.valor ? (temAlerta(p) ? '⚠️ ' : '') + brl(p.valor) : '—'}</span></td>
               <td class="no-print">
                 <div class="acoes-td">
                   <button class="btn-edit" onclick="window._abrirEdicao('${p._key}')">✏️ Editar</button>
@@ -1135,6 +1141,9 @@
       document.getElementById('totalRecebido').textContent  = brl(totalValor);
       document.getElementById('totalParciais').textContent  = totalParciais;
       document.getElementById('itemParciais').style.display = totalParciais ? '' : 'none';
+      const baixos = plantoes.filter(temAlerta);
+      document.getElementById('totalBaixos').textContent = baixos.length;
+      document.getElementById('itemBaixos').style.display = baixos.length ? '' : 'none';
 
       const naoPagos = plantoes.filter(p => estadoPagamento(p) !== 'pago');
       if (naoPagos.length) {
@@ -1170,6 +1179,43 @@
             </table>
           </div>`;
         container.appendChild(bloco);
+      }
+
+      if (baixos.length) {
+        let difTotal = 0;
+        const linhasB = baixos.map((p, i) => {
+          const a = analise[p._key], dur = calcularDuracao(p.inicio, p.fim);
+          difTotal += a.esperado - p.valor;
+          return `<tr>
+            <td>${i + 1}</td>
+            <td><span class="badge-dia">${DIAS[new Date(p.inicio).getDay()]}</span></td>
+            <td>${formatarDataHora(p.inicio)}</td>
+            <td><span class="badge-horas">${fmt(dur.horas, dur.mins)}</span></td>
+            <td>${a.cat === 'fds' ? 'Fim de semana' : 'Dia útil'} · ${a.nom}h</td>
+            <td><span class="valor-pago valor-baixo">${brl(p.valor)}</span></td>
+            <td>~${brl(a.esperado)}</td>
+            <td class="sit-np">${Math.round(a.pct * 100)}% · faltam ~${brl(a.esperado - p.valor)}</td>
+            <td class="no-print"><button class="btn-edit" onclick="window._conferirValor('${p._key}', true)" title="Já conferi; não mostrar mais este alerta">✔️ Conferido</button></td>
+          </tr>`;
+        }).join('');
+        const blocoB = document.createElement('div');
+        blocoB.className = 'mes-bloco';
+        blocoB.innerHTML = `
+          <div class="mes-header header-naopagos">
+            <div class="mes-titulo">💸 Pagamentos abaixo do esperado</div>
+            <div class="mes-badges">
+              <div class="mes-badge">🩺 ${baixos.length} ${baixos.length > 1 ? 'plantões' : 'plantão'}</div>
+              <div class="mes-badge">≈ ${brl(difTotal)} a menos</div>
+            </div>
+          </div>
+          <p class="import-ajuda" style="padding:12px 20px 0;">Comparado à mediana de plantões do mesmo tipo (dia útil ou fim de semana, mesma duração) nos 6 meses ao redor. Chegada tardia ou saída antecipada também reduzem o valor.</p>
+          <div class="mes-table-wrap">
+            <table>
+              <thead><tr><th>#</th><th>Dia</th><th>Início</th><th>Duração</th><th>Tipo</th><th>Recebido</th><th>Esperado</th><th>Diferença</th><th class="no-print"></th></tr></thead>
+              <tbody>${linhasB}</tbody>
+            </table>
+          </div>`;
+        container.appendChild(blocoB);
       }
     }
 
@@ -1282,6 +1328,45 @@
       } finally {
         btn.disabled = false; btn.textContent = '💾 Salvar';
       }
+    };
+
+    // ── Alerta de pagamento abaixo do esperado ───────────────
+    // [valor-logica-inicio]
+    // Fim de semana = começa de sexta 19h até domingo (inclui noite de domingo)
+    function categoriaValor(inicio) {
+      const d = new Date(inicio), dow = d.getDay(), h = d.getHours();
+      return (dow === 6 || dow === 0 || (dow === 5 && h >= 19)) ? 'fds' : 'util';
+    }
+    // Horas nominais (múltiplos de 6h) que a Unimed remunera
+    function horasNominais(inicio, fim) {
+      return Math.max(6, Math.round(minutosEntre(inicio, fim) / 360) * 6);
+    }
+    // Para cada plantão pago, compara com a mediana de plantões do mesmo tipo (±6 meses)
+    function analisarValores(plantoes, limite = 0.8) {
+      const base = plantoes
+        .filter(p => p.pago && !p.parcial && p.valor > 0)
+        .map(p => ({ p, t: +new Date(p.inicio), cat: categoriaValor(p.inicio),
+                     nom: horasNominais(p.inicio, p.fim), un: p.valor / (horasNominais(p.inicio, p.fim) / 12) }));
+      const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+      const res = {};
+      for (const b of base) {
+        const mesmos = base.filter(o => o !== b && o.cat === b.cat);
+        let viz = mesmos.filter(o => Math.abs(o.t - b.t) <= 183 * 86400000).map(o => o.un);
+        if (viz.length < 3) viz = mesmos.map(o => o.un);
+        if (viz.length < 3) continue;
+        const esperado = med(viz) * b.nom / 12;
+        const pct = b.p.valor / esperado;
+        res[b.p._key] = { esperado, pct, cat: b.cat, nom: b.nom, abaixo: pct < limite };
+      }
+      return res;
+    }
+    // [valor-logica-fim]
+
+    window._conferirValor = async function (key, valor) {
+      try {
+        await update(ref(db, `usuarios/${auth.currentUser.uid}/plantoes/${key}`), { alertaValorOk: valor });
+        toast(valor ? '✔️ Marcado como conferido' : '↩️ Alerta reativado', '#276749');
+      } catch (e) { toast('❌ Erro ao atualizar.', '#c53030'); }
     };
 
     // ── Meta da cooperação ───────────────────────────────────
