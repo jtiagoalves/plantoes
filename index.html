@@ -427,6 +427,9 @@
     .status-box.parcial  { background: #feebc8; color: #9c4221; border-color: #f6ad55; }
     .sit-np { font-size: 0.85rem; font-weight: 600; color: #c05621; white-space: normal; }
     .status-box.pago     { background: #c6f6d5; color: #276749; border-color: #68d391; }
+    .status-box.status-select { cursor: pointer; font-family: inherit; appearance: none; -webkit-appearance: none; padding-right: 26px;
+      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+      background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
 
     /* ── Botões de ação ── */
     .acoes-td { display: flex; gap: 6px; align-items: center; }
@@ -1068,12 +1071,12 @@
               <td>${formatarDataHora(p.fim)}</td>
               <td><span class="badge-horas">${fmt(dur.horas, dur.mins)}</span></td>
               <td>
-                <label class="status-pago" onclick="window._togglePago('${p._key}', '${estado}')"
-                  ${estado === 'parcial' ? 'title="A Unimed pagou menos blocos de 12h do que a duração do plantão. Clique para marcar como pago."' : ''}>
-                  <span class="status-box ${estado === 'pago' ? 'pago' : estado === 'parcial' ? 'parcial' : 'nao-pago'}">
-                    ${estado === 'pago' ? '✅ Pago' : estado === 'parcial' ? '⚠️ Parcial' : '⏳ Pendente'}
-                  </span>
-                </label>
+                <select class="status-box status-select ${estado === 'pago' ? 'pago' : estado === 'parcial' ? 'parcial' : 'nao-pago'}"
+                  onchange="window._definirStatus('${p._key}', this.value)" title="Alterar situação do pagamento">
+                  <option value="pago" ${estado === 'pago' ? 'selected' : ''}>✅ Pago</option>
+                  <option value="parcial" ${estado === 'parcial' ? 'selected' : ''}>⚠️ Parcial</option>
+                  <option value="pendente" ${estado === 'pendente' ? 'selected' : ''}>⏳ Pendente</option>
+                </select>
               </td>
               <td><span class="valor-pago ${temAlerta(p) ? 'valor-baixo' : ''}"
                 ${temAlerta(p) ? `title="Abaixo do esperado: ~${brl(analise[p._key].esperado)} (${Math.round(analise[p._key].pct * 100)}%)"` : ''}
@@ -1246,11 +1249,12 @@
     };
 
     // ── Toggle pagamento ─────────────────────────────────────
-    window._togglePago = async function (key, estado) {
-      const pagoAtual = estado === 'pago';
+    window._definirStatus = async function (key, novo) {
+      const campos = { pago: { pago: true, parcial: false }, parcial: { pago: false, parcial: true }, pendente: { pago: false, parcial: false } }[novo];
+      const msgs = { pago: ['✅ Marcado como pago', '#276749'], parcial: ['⚠️ Marcado como pago parcialmente', '#c05621'], pendente: ['⏳ Marcado como pendente', '#c05621'] }[novo];
       try {
-        await update(ref(db, `usuarios/${auth.currentUser.uid}/plantoes/${key}`), { pago: !pagoAtual, parcial: false });
-        toast(pagoAtual ? '⏳ Marcado como pendente' : '✅ Marcado como pago', pagoAtual ? '#c05621' : '#276749');
+        await update(ref(db, `usuarios/${auth.currentUser.uid}/plantoes/${key}`), campos);
+        toast(...msgs);
       } catch (e) {
         toast('❌ Erro ao atualizar.', '#c53030');
       }
