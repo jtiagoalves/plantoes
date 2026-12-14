@@ -424,6 +424,8 @@
     }
 
     .status-box.nao-pago { background: #fff5f5; color: #c53030; border-color: #fc8181; }
+    .status-box.parcial  { background: #feebc8; color: #9c4221; border-color: #f6ad55; }
+    .sit-np { font-size: 0.85rem; font-weight: 600; color: #c05621; white-space: normal; }
     .status-box.pago     { background: #c6f6d5; color: #276749; border-color: #68d391; }
 
     /* ── Botões de ação ── */
@@ -746,6 +748,7 @@
           <div class="summary-item">Total de horas: <span id="totalHoras">0h 00min</span></div>
           <div class="summary-item">✅ Pagos: <span id="totalPagos">0</span></div>
           <div class="summary-item pendente">⏳ Pendentes: <span id="totalPendentes">0</span></div>
+          <div class="summary-item pendente" id="itemParciais" style="display:none;">⚠️ Parciais: <span id="totalParciais">0</span></div>
           <div class="summary-item">💰 Recebido: <span id="totalRecebido">R$ 0,00</span></div>
         </div>
         <div class="export-bar no-print">
@@ -851,6 +854,8 @@
       const [ano, mes] = chave.split('-');
       return `${MESES[parseInt(mes)-1]} de ${ano}`;
     }
+
+    function estadoPagamento(p) { return p.parcial ? 'parcial' : (p.pago ? 'pago' : 'pendente'); }
 
     function brl(v) { return 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -978,20 +983,21 @@
         grupos[chave].push(p);
       });
 
-      let totalMinGlobal = 0, totalPagos = 0, totalPendentes = 0, totalValor = 0;
+      let totalMinGlobal = 0, totalPagos = 0, totalPendentes = 0, totalParciais = 0, totalValor = 0;
 
       Object.keys(grupos).sort().forEach(chave => {
         const lista = grupos[chave];
-        let totalMinMes = 0, pagosMes = 0, pendMes = 0, valorMes = 0;
+        let totalMinMes = 0, pagosMes = 0, pendMes = 0, parcMes = 0, valorMes = 0;
         let linhas = '';
 
         lista.forEach((p, i) => {
           const dur    = calcularDuracao(p.inicio, p.fim);
           totalMinMes += dur.totalMin;
-          const pago   = !!p.pago;
-          pago ? pagosMes++ : pendMes++;
+          const estado = estadoPagamento(p);
+          const pago   = estado === 'pago';
+          if (estado === 'pago') pagosMes++; else if (estado === 'parcial') parcMes++; else pendMes++;
 
-          if (pago && p.valor) valorMes += p.valor;
+          if (estado !== 'pendente' && p.valor) valorMes += p.valor;
           linhas += `
             <tr class="${pago ? 'linha-paga' : ''}">
               <td>${i + 1}</td>
@@ -1001,13 +1007,14 @@
               <td>${formatarDataHora(p.fim)}</td>
               <td><span class="badge-horas">${fmt(dur.horas, dur.mins)}</span></td>
               <td>
-                <label class="status-pago" onclick="window._togglePago('${p._key}', ${pago})">
-                  <span class="status-box ${pago ? 'pago' : 'nao-pago'}">
-                    ${pago ? '✅ Pago' : '⏳ Pendente'}
+                <label class="status-pago" onclick="window._togglePago('${p._key}', '${estado}')"
+                  ${estado === 'parcial' ? 'title="A Unimed pagou menos blocos de 12h do que a duração do plantão. Clique para marcar como pago."' : ''}>
+                  <span class="status-box ${estado === 'pago' ? 'pago' : estado === 'parcial' ? 'parcial' : 'nao-pago'}">
+                    ${estado === 'pago' ? '✅ Pago' : estado === 'parcial' ? '⚠️ Parcial' : '⏳ Pendente'}
                   </span>
                 </label>
               </td>
-              <td><span class="valor-pago">${pago && p.valor ? brl(p.valor) : '—'}</span></td>
+              <td><span class="valor-pago">${estado !== 'pendente' && p.valor ? brl(p.valor) : '—'}</span></td>
               <td class="no-print">
                 <div class="acoes-td">
                   <button class="btn-edit" onclick="window._abrirEdicao('${p._key}')">✏️ Editar</button>
@@ -1020,6 +1027,7 @@
         totalMinGlobal += totalMinMes;
         totalPagos     += pagosMes;
         totalPendentes += pendMes;
+        totalParciais  += parcMes;
         totalValor     += valorMes;
 
         const hMes = Math.floor(totalMinMes / 60);
@@ -1035,6 +1043,7 @@
               <div class="mes-badge">⏱ ${fmt(hMes, mMes)}</div>
               ${pagosMes > 0 ? `<div class="mes-badge badge-pago">✅ ${pagosMes} pago${pagosMes > 1 ? 's' : ''}</div>` : ''}
               ${valorMes > 0 ? `<div class="mes-badge badge-pago">💰 ${brl(valorMes)}</div>` : ''}
+              ${parcMes  > 0 ? `<div class="mes-badge badge-pendente">⚠️ ${parcMes} parcia${parcMes > 1 ? 'is' : 'l'}</div>` : ''}
               ${pendMes  > 0 ? `<div class="mes-badge badge-pendente">⏳ ${pendMes} pendente${pendMes > 1 ? 's' : ''}</div>` : ''}
             </div>
           </div>
@@ -1067,8 +1076,10 @@
       document.getElementById('totalPagos').textContent     = totalPagos;
       document.getElementById('totalPendentes').textContent = totalPendentes;
       document.getElementById('totalRecebido').textContent  = brl(totalValor);
+      document.getElementById('totalParciais').textContent  = totalParciais;
+      document.getElementById('itemParciais').style.display = totalParciais ? '' : 'none';
 
-      const naoPagos = plantoes.filter(p => !p.pago);
+      const naoPagos = plantoes.filter(p => estadoPagamento(p) !== 'pago');
       if (naoPagos.length) {
         let minNP = 0;
         const linhasNP = naoPagos.map((p, i) => {
@@ -1080,13 +1091,16 @@
             <td>${formatarDataHora(p.inicio)}</td>
             <td>${formatarDataHora(p.fim)}</td>
             <td><span class="badge-horas">${fmt(dur.horas, dur.mins)}</span></td>
+            <td class="sit-np">${estadoPagamento(p) === 'parcial'
+              ? `⚠️ Parcial — recebido ${brl(p.valor || 0)}, falta ${(blocosEsperados(p.inicio, p.fim) - (p.blocosPagos || 1)) * 12}h`
+              : '⏳ Pendente'}</td>
           </tr>`;
         }).join('');
         const bloco = document.createElement('div');
         bloco.className = 'mes-bloco';
         bloco.innerHTML = `
           <div class="mes-header header-naopagos">
-            <div class="mes-titulo">⏳ Plantões não pagos até o momento</div>
+            <div class="mes-titulo">⏳ Plantões não pagos (ou pagos parcialmente) até o momento</div>
             <div class="mes-badges">
               <div class="mes-badge">🩺 ${naoPagos.length} ${naoPagos.length > 1 ? 'plantões' : 'plantão'}</div>
               <div class="mes-badge">⏱ ${fmt(Math.floor(minNP / 60), minNP % 60)}</div>
@@ -1094,7 +1108,7 @@
           </div>
           <div class="mes-table-wrap">
             <table>
-              <thead><tr><th>#</th><th>Mês</th><th>Dia</th><th>Início</th><th>Término</th><th>Duração</th></tr></thead>
+              <thead><tr><th>#</th><th>Mês</th><th>Dia</th><th>Início</th><th>Término</th><th>Duração</th><th>Situação</th></tr></thead>
               <tbody>${linhasNP}</tbody>
             </table>
           </div>`;
@@ -1129,9 +1143,10 @@
     };
 
     // ── Toggle pagamento ─────────────────────────────────────
-    window._togglePago = async function (key, pagoAtual) {
+    window._togglePago = async function (key, estado) {
+      const pagoAtual = estado === 'pago';
       try {
-        await update(ref(db, `usuarios/${auth.currentUser.uid}/plantoes/${key}`), { pago: !pagoAtual });
+        await update(ref(db, `usuarios/${auth.currentUser.uid}/plantoes/${key}`), { pago: !pagoAtual, parcial: false });
         toast(pagoAtual ? '⏳ Marcado como pendente' : '✅ Marcado como pago', pagoAtual ? '#c05621' : '#276749');
       } catch (e) {
         toast('❌ Erro ao atualizar.', '#c53030');
@@ -1411,31 +1426,85 @@
       return out;
     }
 
-    // Liga cada pagamento ao plantão cadastrado correspondente
+    // Plantão de 24h = 2 blocos de 12h; demais = 1 bloco
+    function blocosEsperados(ini, fim) { return minutosEntre(ini, fim) >= 20 * 60 ? 2 : 1; }
+
+    // Valor de referência de 1 bloco de 12h (mediana dos pagamentos de 10–14h)
+    function valorReferencia(pagamentos, existentes) {
+      const med = (arr) => { const a = arr.slice().sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : 0; };
+      const doze = (ini, fim) => { const m = minutosEntre(ini, fim); return m >= 600 && m <= 840; };
+      let v = med(pagamentos.filter(p => p.valor > 0 && doze(p.inicio, p.fim)).map(p => p.valor));
+      if (!v) v = med(existentes.filter(e => e.valor > 0 && !e.parcial && doze(e.inicio, e.fim)).map(e => e.valor));
+      return v || 1900;
+    }
+
+    // Quantos blocos de 12h um pagamento cobre, pelo valor
+    function blocosDoValor(valor, ref) { return valor <= 0 ? 0 : (valor >= 1.5 * ref ? 2 : 1); }
+
+    // Calcula a situação final de um plantão dados os pagamentos ligados a ele
+    function avaliarPagamentos(alvo, pags, ref) {
+      const anteriores = Object.values(alvo.pagamentos || {});
+      const chaves = new Set(anteriores.map(x => x.inicio));
+      const uniao = anteriores.concat(pags.filter(x => !chaves.has(x.inicio)));
+      const valor = Math.round(uniao.reduce((a, x) => a + x.valor, 0) * 100) / 100;
+      const pagos = uniao.reduce((a, x) => a + blocosDoValor(x.valor, ref), 0);
+      const esperado = blocosEsperados(alvo.inicio, alvo.fim);
+      const parcial = valor > 0 && pagos < esperado;
+      const datas = uniao.map(x => x.pagoEm).filter(Boolean).sort();
+      const alvoNovo = {
+        pago: valor > 0 && !parcial, parcial, valor, blocosPagos: pagos,
+        pagoEm: datas[datas.length - 1] || alvo.pagoEm || null,
+        pagamentos: Object.fromEntries(uniao.map(x => [x.inicio, { inicio: x.inicio, fim: x.fim, valor: x.valor, pagoEm: x.pagoEm || null }]))
+      };
+      let status, motivo;
+      if (valor === 0) { status = 'zero'; motivo = 'Valor zerado no demonstrativo'; }
+      else if (alvo._key && !!alvo.pago === alvoNovo.pago && !!alvo.parcial === parcial && Math.abs((alvo.valor || 0) - valor) < 0.005) {
+        status = 'ja'; motivo = parcial ? 'Já registrado como pago parcialmente' : 'Já registrado como pago';
+      } else if (parcial) {
+        status = 'parcial';
+        motivo = `Pago parcialmente: ${pagos} de ${esperado} blocos de 12h — a Unimed pode ter contado só ${pagos * 12}h`;
+      } else {
+        status = 'pagar';
+        motivo = alvo._key ? (alvo.pago ? 'Registrar valor' : 'Marcar como pago') : 'Criar plantão pago';
+        if (pags.length && pags.every(x => x.valorNeste === 0)) motivo += ' (valor de demonstrativo anterior)';
+      }
+      return { alvoNovo, status, motivo, esperado, blocosPagos: pagos };
+    }
+
+    // Agrupa os pagamentos do PDF por plantão cadastrado (um plantão de 24h pode receber 2 pagamentos)
     function casarPagamentos(pagamentos, existentes) {
-      const usados = new Set();
       const vistos = new Set();
-      return pagamentos
-        .slice().sort((a, b) => a.inicio.localeCompare(b.inicio))
-        .filter(p => { if (vistos.has(p.inicio)) return false; vistos.add(p.inicio); return true; })
-        .map(p => {
-          const ini = new Date(p.inicio), fim = new Date(p.fim);
-          let melhor = null, melhorSob = 0;
-          for (const e of existentes) {
-            if (usados.has(e._key)) continue;
-            if (e.inicio === p.inicio) { melhor = e; break; }
-            const sob = Math.min(fim, new Date(e.fim)) - Math.max(ini, new Date(e.inicio));
-            const difIni = Math.abs(new Date(e.inicio) - ini);
-            if (sob > melhorSob && difIni <= 3 * 3600000) { melhor = e; melhorSob = sob; }
-          }
-          if (!melhor) return { ...p, plantao: null, status: 'sem', motivo: 'Não há plantão cadastrado com esse horário' };
-          usados.add(melhor._key);
-          if (!p.valor) return { ...p, plantao: melhor, status: 'zero', motivo: 'Valor zerado no demonstrativo' };
-          if (melhor.pago && Math.abs((melhor.valor || 0) - p.valor) < 0.005)
-            return { ...p, plantao: melhor, status: 'ja', motivo: 'Já registrado como pago' };
-          const obs = p.valorNeste === 0 ? ' (valor de demonstrativo anterior)' : '';
-          return { ...p, plantao: melhor, status: 'pagar', motivo: (melhor.pago ? 'Registrar valor' : 'Marcar como pago') + obs };
-        });
+      const lista = pagamentos.slice().sort((a, b) => a.inicio.localeCompare(b.inicio))
+        .filter(p => { if (vistos.has(p.inicio)) return false; vistos.add(p.inicio); return true; });
+      const ref = valorReferencia(lista, existentes);
+      const grupos = new Map();
+      const linhas = [];
+      for (const p of lista) {
+        const ini = new Date(p.inicio), fim = new Date(p.fim);
+        let melhor = null, melhorSob = 0;
+        for (const e of existentes) {
+          const eIni = new Date(e.inicio), eFim = new Date(e.fim);
+          if (e.inicio === p.inicio) { melhor = e; break; }
+          const sob = Math.min(fim, eFim) - Math.max(ini, eIni);
+          const perto = Math.abs(eIni - ini) <= 3 * 3600000 || (ini >= eIni - 3 * 3600000 && fim <= +eFim + 3 * 3600000);
+          if (sob > melhorSob && perto) { melhor = e; melhorSob = sob; }
+        }
+        if (melhor) {
+          if (!grupos.has(melhor._key)) grupos.set(melhor._key, { plantao: melhor, pags: [] });
+          grupos.get(melhor._key).pags.push(p);
+        } else {
+          linhas.push({ plantao: null, pags: [p], inicio: p.inicio, fim: p.fim });
+        }
+      }
+      for (const g of grupos.values()) linhas.push({ ...g, inicio: g.plantao.inicio, fim: g.plantao.fim });
+      return linhas
+        .map(l => {
+          const alvo = l.plantao || { inicio: l.inicio, fim: l.fim };
+          const r = avaliarPagamentos(alvo, l.pags, ref);
+          if (!l.plantao) { r.status = r.status === 'zero' ? 'zero' : 'sem'; r.motivoSem = r.motivo; r.motivo = 'Não há plantão cadastrado com esse horário'; }
+          return { ...l, ...r, valor: r.alvoNovo.valor, pagoEm: r.alvoNovo.pagoEm };
+        })
+        .sort((a, b) => a.inicio.localeCompare(b.inicio));
     }
     // [pag-logica-fim]
 
@@ -1464,7 +1533,7 @@
         for (const f of files) todos = todos.concat(extrairPagamentos(await textoDoPdf(f)));
         if (!todos.length) { toast('⚠️ Nenhum "Plantão Fechamento Diário" encontrado no PDF.', '#c05621'); return; }
         pagLinhas = casarPagamentos(todos, Object.values(dadosCache))
-          .map(p => ({ ...p, marcado: p.status === 'pagar' }));
+          .map(p => ({ ...p, marcado: p.status === 'pagar' || p.status === 'parcial' }));
         renderizarPag();
       } catch (e) {
         console.error(e);
@@ -1477,22 +1546,25 @@
     function renderizarPag() {
       const corpo = document.getElementById('pagCorpo');
       corpo.innerHTML = '';
-      const icones = { pagar: '💰', ja: '✔️', zero: '➖', sem: '⚠️' };
-      const classe = { pagar: 'novo', ja: 'dup', zero: 'dup', sem: 'alert' };
+      const icones = { pagar: '💰', parcial: '⚠️', ja: '✔️', zero: '➖', sem: '⚠️' };
+      const classe = { pagar: 'novo', parcial: 'alert', ja: 'dup', zero: 'dup', sem: 'alert' };
       const dataCurta = (d) => d ? d.split('-').reverse().join('/') : '—';
+      const faixa = (i, f) => `${formatarDataHora(i)} → ${formatarDataHora(f).slice(11)}`;
       pagLinhas.forEach((p, i) => {
         const tr = document.createElement('tr');
         tr.className = 'st-' + classe[p.status];
-        const podeMarcar = p.status === 'pagar' || p.status === 'sem';
+        const podeMarcar = ['pagar', 'parcial', 'sem'].includes(p.status);
         tr.innerHTML = `
           <td><input type="checkbox" ${p.marcado ? 'checked' : ''} ${podeMarcar ? '' : 'disabled'}
                onchange="window._marcarPag(${i}, this.checked)" /></td>
-          <td>${formatarDataHora(p.inicio)} → ${formatarDataHora(p.fim).slice(11)}</td>
-          <td>${p.plantao ? `${formatarDataHora(p.plantao.inicio)} → ${formatarDataHora(p.plantao.fim).slice(11)}` : '—'}</td>
+          <td>${p.pags.map(x => `${faixa(x.inicio, x.fim)}${p.pags.length > 1 ? ` · ${brl(x.valor)}` : ''}`).join('<br>')}</td>
+          <td>${p.plantao ? faixa(p.plantao.inicio, p.plantao.fim) : '—'}</td>
           <td><span class="valor-pago">${p.valor ? brl(p.valor) : '—'}</span></td>
           <td>${dataCurta(p.pagoEm)}</td>
           <td class="sit sit-${classe[p.status]}"></td>`;
-        tr.querySelector('.sit').textContent = `${icones[p.status]} ${p.status === 'sem' && p.marcado ? 'Será criado como plantão pago' : p.motivo}`;
+        let txt = p.motivo;
+        if (p.status === 'sem' && p.marcado) txt = p.alvoNovo.parcial ? 'Será criado como pago parcialmente' : 'Será criado como plantão pago';
+        tr.querySelector('.sit').textContent = `${icones[p.status]} ${txt}`;
         corpo.appendChild(tr);
       });
 
@@ -1501,9 +1573,10 @@
       const soma = sel.reduce((a, p) => a + p.valor, 0);
       document.getElementById('pagResumo').innerHTML = `
         <span class="r-novo">💰 ${n('pagar')} a marcar como pago</span>
+        ${n('parcial') ? `<span class="r-alert">⚠️ ${n('parcial')} pago(s) parcialmente</span>` : ''}
         <span class="r-dup">✔️ ${n('ja') + n('zero')} sem alteração</span>
         <span class="r-alert">⚠️ ${n('sem')} sem plantão cadastrado</span>`;
-      const marcaveis = pagLinhas.filter(p => p.status === 'pagar' || p.status === 'sem');
+      const marcaveis = pagLinhas.filter(p => ['pagar', 'parcial', 'sem'].includes(p.status));
       document.getElementById('pagTodos').checked = marcaveis.length > 0 && marcaveis.every(p => p.marcado);
       const btn = document.getElementById('btnConfirmarPag');
       btn.textContent = `💾 Aplicar ${sel.length} (${brl(soma)})`;
@@ -1513,7 +1586,7 @@
 
     window._marcarPag = function (i, v) { pagLinhas[i].marcado = v; renderizarPag(); };
     window.marcarTodosPag = function (v) {
-      pagLinhas.forEach(p => { if (p.status === 'pagar' || p.status === 'sem') p.marcado = v; });
+      pagLinhas.forEach(p => { if (['pagar', 'parcial', 'sem'].includes(p.status)) p.marcado = v; });
       renderizarPag();
     };
     window.cancelarPag = function () {
@@ -1529,17 +1602,18 @@
 
       const atualizacoes = {};
       lista.forEach(p => {
-        const dados = { pago: true, valor: p.valor, pagoEm: p.pagoEm || (p.plantao && p.plantao.pagoEm) || null };
         if (p.plantao) {
-          for (const [k, v] of Object.entries(dados)) atualizacoes[`${p.plantao._key}/${k}`] = v;
+          for (const [k, v] of Object.entries(p.alvoNovo)) atualizacoes[`${p.plantao._key}/${k}`] = v;
         } else {
-          atualizacoes[push(plantoesRef).key] = { inicio: p.inicio, fim: p.fim, ...dados };
+          atualizacoes[push(plantoesRef).key] = { inicio: p.inicio, fim: p.fim, ...p.alvoNovo };
         }
       });
 
       try {
         await update(plantoesRef, atualizacoes);
-        toast(`✅ ${lista.length} ${lista.length === 1 ? 'plantão atualizado' : 'plantões atualizados'}!`, '#276749');
+        const parciais = lista.filter(p => p.alvoNovo.parcial).length;
+        toast(`✅ ${lista.length} ${lista.length === 1 ? 'plantão atualizado' : 'plantões atualizados'}` +
+              (parciais ? ` — ⚠️ ${parciais} pago(s) parcialmente` : '!'), parciais ? '#c05621' : '#276749');
         window.cancelarPag();
       } catch (e) {
         console.error(e);
@@ -1565,8 +1639,8 @@
           `"${formatarDataHora(p.fim)}"`,
           (dur.totalMin / 60).toFixed(2).replace('.', ','),
           `"${fmt(dur.horas, dur.mins)}"`,
-          `"${p.pago ? 'Pago' : 'Pendente'}"`,
-          p.pago && p.valor ? p.valor.toFixed(2).replace('.', ',') : ''
+          `"${{ pago: 'Pago', parcial: 'Parcial', pendente: 'Pendente' }[estadoPagamento(p)]}"`,
+          estadoPagamento(p) !== 'pendente' && p.valor ? p.valor.toFixed(2).replace('.', ',') : ''
         ].join(';');
       });
 
@@ -1594,8 +1668,8 @@
           termino:       formatarDataHora(p.fim),
           duracao_hhmm:  fmt(dur.horas, dur.mins),
           duracao_horas: parseFloat((dur.totalMin / 60).toFixed(2)),
-          pagamento:     p.pago ? 'Pago' : 'Pendente',
-          valor_pago:    p.pago && p.valor ? p.valor : null
+          pagamento:     { pago: 'Pago', parcial: 'Parcial', pendente: 'Pendente' }[estadoPagamento(p)],
+          valor_pago:    estadoPagamento(p) !== 'pendente' && p.valor ? p.valor : null
         };
       });
 
